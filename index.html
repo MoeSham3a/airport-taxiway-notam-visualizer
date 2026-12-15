@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>GND/NOTAM Chart Viewer — OMDB</title>
+<title>GND/NOTAM Chart Viewer</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0a0d11">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -142,7 +142,7 @@
   .calib-twy-row { display: flex; align-items: center; justify-content: space-between; padding: 3px 6px; border-bottom: 1px solid #3a2808; cursor: pointer; transition: background 0.1s; }
   .calib-twy-row:last-child { border-bottom: none; }
   .calib-twy-row:hover { background: #2a1e08; }
-  .calib-twy-row.selected-twy { background: #3a2a08; }
+  .calib-twy-row.selected-twy { background: #3a1a2e; border-left: 2px solid #ff2d95; padding-left: 4px; }
   .calib-twy-name { font-family: var(--mono); font-size: 10px; color: var(--amber); }
   .calib-twy-coords { font-family: var(--mono); font-size: 8px; color: #8a6a30; }
   .calib-del-btn { background: none; border: none; color: var(--red); font-size: 11px; cursor: pointer; padding: 0 2px; line-height: 1; opacity: 0.6; }
@@ -203,7 +203,7 @@
     <select class="airport-select" id="airport-select" onchange="switchAirport(this.value)">
     </select>
     <button class="calib-btn" onclick="openAirportManager()" style="margin-left:-5px;">⊞</button>
-    <div class="airport-badge" id="airport-badge">AE · UAE · IATA: DXB</div>
+    <div class="airport-badge" id="airport-badge">— · — · IATA: —</div>
     <div class="topbar-right">
       <button class="calib-btn" id="calib-btn" onclick="toggleCalib()">⊕ Calibrate</button>
       <div class="utc-clock" id="clock">0000Z</div>
@@ -241,7 +241,7 @@
   <!-- CHART AREA -->
   <div class="chart-area" id="chart-area">
     <div class="chart-wrap" id="chart-wrap">
-      <img id="chart-img" alt="OMDB Ground Chart">
+      <img id="chart-img" alt="Airport Ground Chart">
       <svg id="overlay-svg" style="touch-action: none;" viewBox="0 0 988 667" xmlns="http://www.w3.org/2000/svg">
         <g id="twy-highlight-layer"></g>
         <g id="marker-layer"></g>
@@ -255,8 +255,8 @@
       </div>
     </div>
     <div class="chart-info">
-      <div class="chart-info-icao" id="info-icao">OMDB</div>
-      <div class="chart-info-name" id="info-name">Dubai International</div>
+      <div class="chart-info-icao" id="info-icao">—</div>
+      <div class="chart-info-name" id="info-name">Loading…</div>
     </div>
     <div class="chart-legend">
       <div class="legend-title">Legend</div>
@@ -342,12 +342,6 @@
 </div>
 
 <script>
-</script>
-
-<script>
-// ============================================================
-// AIRPORT DATABASE
-// ============================================================
 // ============================================================
 // STATE
 // ============================================================
@@ -425,12 +419,13 @@ async function saveCalibData(icao, data) {
 async function loadCalibData(icao) {
   try {
     const db = await openCalibDb();
-    return await new Promise((resolve, reject) => {
+    const raw = await new Promise((resolve, reject) => {
       const tx  = db.transaction(CALIB_STORE, 'readonly');
       const req = tx.objectStore(CALIB_STORE).get(icao);
       req.onsuccess = () => resolve(req.result || {});
       req.onerror   = () => reject(req.error);
     });
+    return normalizeTaxiwayMap(raw);
   } catch (err) {
     console.error('Failed to load calibration data for', icao, err);
     return {};
@@ -467,7 +462,7 @@ function showFatalLoadError() {
   const banner = document.getElementById('load-error-banner');
   const msg    = document.getElementById('load-error-msg');
   msg.innerHTML = location.protocol === 'file:'
-    ? 'Browsers block a page opened directly from disk (<code>file://</code>) from fetching its own local files, so airport data can\'t load. Serve this folder over HTTP instead — for example, run <code>python -m http.server 8000</code> in this folder, then open <code>http://localhost:8000</code>.'
+    ? 'Browsers block a page opened directly from disk (<code>file://<\/code>) from fetching its own local files, so airport data can\'t load. Serve this folder over HTTP instead — for example, run <code>python -m http.server 8000<\/code> in this folder, then open <code>http://localhost:8000<\/code>.'
     : 'Check your network connection, then reload the page.';
   banner.classList.add('visible');
 }
@@ -477,7 +472,10 @@ function loadCustomAirports() {
     const raw = localStorage.getItem(CUSTOM_AIRPORTS_KEY);
     if (!raw) return;
     const custom = JSON.parse(raw);
-    Object.entries(custom).forEach(([icao, ap]) => { AIRPORTS[icao] = ap; });
+    Object.entries(custom).forEach(([icao, ap]) => {
+      if (ap && ap.taxiways) ap.taxiways = normalizeTaxiwayMap(ap.taxiways);
+      AIRPORTS[icao] = ap;
+    });
   } catch (err) {
     console.error('Failed to load custom airports', err);
   }
@@ -509,7 +507,7 @@ async function loadAirport(icao) {
     if (ap.taxiwaysUrl) {
       try {
         const res = await fetch(ap.taxiwaysUrl);
-        ap.taxiways = await res.json();
+        ap.taxiways = normalizeTaxiwayMap(await res.json());
       } catch (err) {
         console.error('Failed to load taxiways for', icao, err);
         ap.taxiways = {};
@@ -517,8 +515,11 @@ async function loadAirport(icao) {
     } else {
       ap.taxiways = {};
     }
+  } else {
+    ap.taxiways = normalizeTaxiwayMap(ap.taxiways);
   }
 
+  document.title = `GND/NOTAM Chart Viewer — ${ap.icao}`;
   document.getElementById('info-icao').textContent = ap.icao;
   document.getElementById('info-name').textContent = ap.name;
   document.getElementById('airport-badge').textContent =
@@ -531,6 +532,11 @@ async function loadAirport(icao) {
   populateCalibSelect(icao);
   rerenderList();
   renderOverlays();
+  if (calibMode) {
+    cancelTrace();
+    renderTwyList();
+    renderCalibDots();
+  }
 }
 
 function switchAirport(icao) { loadAirport(icao); }
@@ -753,6 +759,7 @@ function rerenderList() {
 function selectNotam(idx) {
   selectedIdx = selectedIdx===idx ? null : idx;
   rerenderList();
+  renderOverlays();
 }
 function toggleRaw(idx) {
   showRaw[idx] = !showRaw[idx];
@@ -805,19 +812,26 @@ function renderOverlays() {
   const colors = { ACTIVE:'#e84040', FUTURE:'#e8a020', EXPIRED:'#4a5a72' };
   const S      = 10; // cross arm half-length for dot markers
 
-  parsedNotams.forEach(notam => {
-    const status = getStatus(notam);
-    const color  = colors[status];
+  // Render unselected NOTAMs first so the selected NOTAM draws on top
+  const ordered = parsedNotams.map((notam, idx) => ({ notam, idx }))
+    .sort((a, b) => (a.idx === selectedIdx ? 1 : 0) - (b.idx === selectedIdx ? 1 : 0));
+
+  ordered.forEach(({ notam, idx }) => {
+    const status     = getStatus(notam);
+    const isSelected = idx === selectedIdx;
+    const color      = isSelected ? '#ff2d95' : colors[status];
 
     notam.closures.forEach(closure => {
       const coord = getTwyCoord(currentAirport, closure.twy);
       if (!coord) return;
 
-      const hasPolyline = coord.points && coord.points.length > 1;
+      const allPts = getCoordPoints(coord);
+      if (!allPts.length) return;
+      const hasPolyline = allPts.length > 1;
 
       // ── POLYLINE rendering ──
       if (hasPolyline) {
-        let pts = coord.points;
+        let pts = allPts;
         let isPartial = false;
 
         // Partial closure: try to clip between named intersection taxiways
@@ -830,11 +844,11 @@ function renderOverlays() {
           const toPt     = intersects[toName];
 
           if (fromPt && toPt) {
-            pts = clipPolyline(coord.points, fromPt, toPt);
+            pts = clipPolyline(allPts, fromPt, toPt);
             isPartial = true;
           } else {
             // Fallback: warning dot at first point
-            const fp = coord.points[0];
+            const fp = allPts[0];
             renderWarningDot(ml, ns, fp[0], fp[1], color, status,
               closure.twy + ' BTN? (no intersections)');
             return;
@@ -848,9 +862,9 @@ function renderOverlays() {
         const glow = document.createElementNS(ns, 'polyline');
         glow.setAttribute('points', ptStr);
         glow.setAttribute('stroke', color);
-        glow.setAttribute('stroke-width', '10');
+        glow.setAttribute('stroke-width', isSelected ? '13' : '10');
         glow.setAttribute('fill', 'none');
-        glow.setAttribute('opacity', '0.15');
+        glow.setAttribute('opacity', isSelected ? '0.28' : '0.15');
         if (status === 'ACTIVE') glow.setAttribute('class', 'pulse-ring');
         hl.appendChild(glow);
 
@@ -861,7 +875,7 @@ function renderOverlays() {
         const line = document.createElementNS(ns, 'polyline');
         line.setAttribute('points', ptStr);
         line.setAttribute('stroke', color);
-        line.setAttribute('stroke-width', '3.5');
+        line.setAttribute('stroke-width', isSelected ? '4.5' : '3.5');
         line.setAttribute('fill', 'none');
         line.setAttribute('stroke-linecap', 'round');
         line.setAttribute('stroke-linejoin', 'round');
@@ -869,8 +883,8 @@ function renderOverlays() {
         g.appendChild(line);
 
         // X marks at endpoints
-        pts.forEach((pt, idx) => {
-          if (idx === 0 || idx === pts.length - 1) {
+        pts.forEach((pt, pidx) => {
+          if (pidx === 0 || pidx === pts.length - 1) {
             const xg = mkXMark(ns, pt[0], pt[1], 7, color);
             g.appendChild(xg);
           }
@@ -885,12 +899,12 @@ function renderOverlays() {
 
       } else {
         // ── DOT / single-point marker (fallback for un-traced taxiways) ──
-        const cx = coord.points ? coord.points[0][0] : (coord.x || 0);
-        const cy = coord.points ? coord.points[0][1] : (coord.y || 0);
+        const cx = allPts[0][0];
+        const cy = allPts[0][1];
 
         const ring = document.createElementNS(ns, 'circle');
-        ring.setAttribute('cx', cx); ring.setAttribute('cy', cy); ring.setAttribute('r', 14);
-        ring.setAttribute('fill', color); ring.setAttribute('opacity', '0.18');
+        ring.setAttribute('cx', cx); ring.setAttribute('cy', cy); ring.setAttribute('r', isSelected ? 17 : 14);
+        ring.setAttribute('fill', color); ring.setAttribute('fill-opacity', isSelected ? '0.16' : '0.09');
         if (status === 'ACTIVE') ring.setAttribute('class', 'pulse-ring');
         hl.appendChild(ring);
 
@@ -899,8 +913,9 @@ function renderOverlays() {
 
         const circ = document.createElementNS(ns, 'circle');
         circ.setAttribute('cx', cx); circ.setAttribute('cy', cy); circ.setAttribute('r', 13);
-        circ.setAttribute('fill', 'rgba(10,13,17,0.82)');
-        circ.setAttribute('stroke', color); circ.setAttribute('stroke-width', '1.5');
+        circ.setAttribute('fill', 'rgba(10,13,17,0.41)');
+        circ.setAttribute('stroke', color); circ.setAttribute('stroke-width', isSelected ? '2.2' : '1.5');
+        circ.setAttribute('stroke-opacity', '0.5');
         if (status === 'ACTIVE') circ.setAttribute('class', 'pulse-ring');
         g.appendChild(circ);
 
@@ -990,39 +1005,53 @@ function getLiveTaxiways() {
   return merged;
 }
 
-// Migrate old {x,y} format → {points:[[x,y]]} on import
+// Extract coordinate array [[x,y],...] from either polyline or legacy {x,y} entry
+function getCoordPoints(coord) {
+  if (!coord || coord._deleted) return [];
+  if (Array.isArray(coord.points) && coord.points.length) return coord.points;
+  if (typeof coord.x === 'number' && typeof coord.y === 'number') return [[coord.x, coord.y]];
+  return [];
+}
+
+// Migrate old {x,y} format → {points:[[x,y]]}
 function migrateEntry(name, v) {
-  if (v._deleted) return v;
+  if (!v || v._deleted) return v;
   if (v.points) return v;                 // already polyline
-  if (typeof v.x === 'number') {
+  if (typeof v.x === 'number' && typeof v.y === 'number') {
     return { points: [[v.x, v.y]], label: v.label || name };
   }
   return v;
+}
+
+// Normalize every entry in a taxiway map to the {points:[[x,y]], ...} format
+function normalizeTaxiwayMap(twys) {
+  if (!twys || typeof twys !== 'object') return {};
+  const out = {};
+  Object.entries(twys).forEach(([k, v]) => {
+    out[k] = migrateEntry(k, v);
+  });
+  return out;
 }
 
 // Auto-compute intersections between all committed polylines
 // For each pair of taxiways, find the closest point pair ≤ threshold
 function recomputeIntersections() {
   const twys = getLiveTaxiways();
-  const names = Object.keys(twys);
+  const polyNames = Object.keys(twys).filter(n => getCoordPoints(twys[n]).length > 1);
+  if (!polyNames.length) return;
 
-  // Clear existing intersects
-  names.forEach(n => {
-    if (twys[n] && twys[n].points) {
-      if (!calibData[n]) calibData[n] = JSON.parse(JSON.stringify(twys[n]));
-      calibData[n].intersects = {};
-    }
-  });
+  const newIntersects = {};
+  polyNames.forEach(n => { newIntersects[n] = {}; });
 
-  for (let i = 0; i < names.length; i++) {
-    for (let j = i + 1; j < names.length; j++) {
-      const na = names[i], nb = names[j];
-      const a  = getLiveTaxiways()[na], b = getLiveTaxiways()[nb];
-      if (!a || !a.points || !b || !b.points) continue;
+  for (let i = 0; i < polyNames.length; i++) {
+    for (let j = i + 1; j < polyNames.length; j++) {
+      const na = polyNames[i], nb = polyNames[j];
+      const paList = getCoordPoints(twys[na]);
+      const pbList = getCoordPoints(twys[nb]);
 
       let best = null, bestDist = Infinity;
-      for (const pa of a.points) {
-        for (const pb of b.points) {
+      for (const pa of paList) {
+        for (const pb of pbList) {
           const d = Math.hypot(pa[0]-pb[0], pa[1]-pb[1]);
           if (d < bestDist) { bestDist = d; best = { pa, pb }; }
         }
@@ -1030,15 +1059,20 @@ function recomputeIntersections() {
       if (bestDist <= INTERSECT_THRESHOLD && best) {
         const midX = Math.round((best.pa[0] + best.pb[0]) / 2);
         const midY = Math.round((best.pa[1] + best.pb[1]) / 2);
-        if (!calibData[na]) calibData[na] = JSON.parse(JSON.stringify(getLiveTaxiways()[na]));
-        if (!calibData[nb]) calibData[nb] = JSON.parse(JSON.stringify(getLiveTaxiways()[nb]));
-        calibData[na].intersects = calibData[na].intersects || {};
-        calibData[nb].intersects = calibData[nb].intersects || {};
-        calibData[na].intersects[nb] = [midX, midY];
-        calibData[nb].intersects[na] = [midX, midY];
+        newIntersects[na][nb] = [midX, midY];
+        newIntersects[nb][na] = [midX, midY];
       }
     }
   }
+
+  polyNames.forEach(n => {
+    const prev = JSON.stringify((twys[n] && twys[n].intersects) || {});
+    const next = JSON.stringify(newIntersects[n]);
+    if (prev !== next) {
+      if (!calibData[n]) calibData[n] = JSON.parse(JSON.stringify(twys[n]));
+      calibData[n].intersects = newIntersects[n];
+    }
+  });
 }
 
 // ── Panel toggle ──
@@ -1063,18 +1097,22 @@ function toggleCalib() {
 // ── Taxiway list ──
 function renderTwyList() {
   const list = document.getElementById('calib-twy-list');
+  const prevScroll = list.scrollTop;
   const twys = getLiveTaxiways();
   const sorted = Object.keys(twys).sort();
   list.innerHTML = sorted.map(name => {
     const c = twys[name];
+    const pts       = getCoordPoints(c);
     const isNew     = !AIRPORTS[currentAirport].taxiways[name];
     const isEdited  = calibData[name] && !calibData[name]._deleted && !isNew;
-    const hasLine   = c && c.points && c.points.length > 1;
-    const nameColor = isNew ? 'color:var(--green)' : isEdited ? 'color:var(--amber)' : '';
-    const lineTag   = hasLine
-      ? `<span style="font-size:8px;color:#3d8ef0;margin-left:4px">LINE(${c.points.length}pts)</span>`
-      : `<span style="font-size:8px;color:var(--text3);margin-left:4px">dot</span>`;
+    const hasLine   = pts.length > 1;
     const isSelected = calibTwy === name;
+    const nameColor = isSelected ? 'color:#ff2d95;font-weight:bold'
+                    : isNew      ? 'color:var(--green)'
+                    : isEdited   ? 'color:var(--amber)' : '';
+    const lineTag   = hasLine
+      ? `<span style="font-size:8px;color:#3d8ef0;margin-left:4px">LINE(${pts.length}pts)</span>`
+      : `<span style="font-size:8px;color:var(--text3);margin-left:4px">dot</span>`;
     return `<div class="calib-twy-row ${isSelected ? 'selected-twy' : ''}" onclick="selectTwy('${name}')">
       <span class="calib-twy-name" style="${nameColor}">${name}${lineTag}</span>
       <div style="display:flex;gap:4px;align-items:center">
@@ -1083,6 +1121,7 @@ function renderTwyList() {
       </div>
     </div>`;
   }).join('');
+  list.scrollTop = prevScroll;
 }
 
 function selectTwy(name) {
@@ -1090,10 +1129,10 @@ function selectTwy(name) {
   cancelTrace();
   addMode  = null;
   document.getElementById('add-mode-hint').classList.remove('visible');
-  const c = getLiveTaxiways()[name];
-  const pts = c && c.points ? c.points.length : 0;
+  const c   = getLiveTaxiways()[name];
+  const pts = getCoordPoints(c);
   document.getElementById('calib-coords').textContent =
-    `Selected: ${name}  ${pts > 1 ? pts+' pts' : c ? 'x='+c.points[0][0]+', y='+c.points[0][1] : ''}
+    `Selected: ${name}  ${pts.length > 1 ? pts.length+' pts' : pts.length === 1 ? 'x='+pts[0][0]+', y='+pts[0][1] : ''}
 Click chart to reposition dot, or ✏ to trace polyline.`;
   renderTwyList();
   renderCalibDots();
@@ -1138,9 +1177,9 @@ function startTrace(name) {
   addMode     = null;
   tracePoints = [];
   // Pre-load existing points if any
-  const existing = getLiveTaxiways()[name];
-  if (existing && existing.points && existing.points.length > 0) {
-    tracePoints = [...existing.points];
+  const existingPts = getCoordPoints(getLiveTaxiways()[name]);
+  if (existingPts.length > 0) {
+    tracePoints = existingPts.map(p => [...p]);
   }
   document.getElementById('add-mode-hint').classList.remove('visible');
   document.getElementById('calib-coords').textContent =
@@ -1194,14 +1233,28 @@ function clearTrace() {
     `TRACE: ${traceTwy} — cleared. Click to start again.`;
 }
 
+function clientToSvgPoint(svg, clientX, clientY) {
+  const ctm = svg.getScreenCTM();
+  if (ctm) {
+    const pt = svg.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const mapped = pt.matrixTransform(ctm.inverse());
+    return { x: Math.round(mapped.x), y: Math.round(mapped.y) };
+  }
+  const rect = svg.getBoundingClientRect();
+  const vb   = svg.viewBox.baseVal;
+  return {
+    x: Math.round((clientX - rect.left) / rect.width  * vb.width),
+    y: Math.round((clientY - rect.top)  / rect.height * vb.height)
+  };
+}
+
 // ── Chart click handler ──
 function onChartClick(e) {
   if (!calibMode) return;
-  const svg  = document.getElementById('overlay-svg');
-  const rect = svg.getBoundingClientRect();
-  const vb   = svg.viewBox.baseVal;
-  const x = Math.round((e.clientX - rect.left) / rect.width  * vb.width);
-  const y = Math.round((e.clientY - rect.top)  / rect.height * vb.height);
+  const svg = document.getElementById('overlay-svg');
+  const { x, y } = clientToSvgPoint(svg, e.clientX, e.clientY);
 
   if (traceMode) {
     // Double-click commits
@@ -1230,12 +1283,12 @@ function onChartClick(e) {
   }
 
   if (calibTwy) {
-    // Reposition: set single-point or update first point of polyline
-    const existing = getLiveTaxiways()[calibTwy] || {};
-    if (existing.points && existing.points.length > 1) {
+    // Reposition: set single-point or warn if already a polyline
+    const existingPts = getCoordPoints(getLiveTaxiways()[calibTwy]);
+    if (existingPts.length > 1) {
       // Don't overwrite full polyline with a single click — warn
       document.getElementById('calib-coords').textContent =
-        `${calibTwy} has a polyline (${existing.points.length} pts).
+        `${calibTwy} has a polyline (${existingPts.length} pts).
 Use ✏ to retrace, or Export+re-import.`;
     } else {
       calibData[calibTwy] = { points: [[x, y]], label: calibTwy, intersects: {} };
@@ -1253,6 +1306,85 @@ Use ✏ to retrace, or Export+re-import.`;
 // ── Calibration dots + live trace preview ──
 function populateCalibSelect() {}  // no-op (kept for compat)
 
+const CALIB_SELECTED_COLOR = '#ff2d95';
+
+function drawCalibFeature(layer, ns, name, coord, pts, color, isSelected) {
+  const g = document.createElementNS(ns, 'g');
+  g.addEventListener('click', e => {
+    if (!calibTwy && !addMode && !traceMode) {
+      e.stopPropagation();
+      selectTwy(name);
+    }
+  });
+
+  if (pts.length > 1) {
+    const ptStr = pts.map(p => p.join(',')).join(' ');
+    if (isSelected) {
+      const halo = document.createElementNS(ns, 'polyline');
+      halo.setAttribute('points', ptStr);
+      halo.setAttribute('stroke', '#0a0d11');
+      halo.setAttribute('stroke-width', '5');
+      halo.setAttribute('stroke-linecap', 'round');
+      halo.setAttribute('stroke-linejoin', 'round');
+      halo.setAttribute('fill', 'none');
+      halo.setAttribute('opacity', '0.75');
+      g.appendChild(halo);
+    }
+    const pl = document.createElementNS(ns, 'polyline');
+    pl.setAttribute('points', ptStr);
+    pl.setAttribute('stroke', color);
+    pl.setAttribute('stroke-width', isSelected ? '3' : '1.75');
+    pl.setAttribute('stroke-linecap', 'round');
+    pl.setAttribute('stroke-linejoin', 'round');
+    pl.setAttribute('fill', 'none');
+    pl.setAttribute('opacity', isSelected ? '1' : '0.8');
+    g.appendChild(pl);
+  }
+
+  // Draw vertex dots
+  pts.forEach((pt, idx) => {
+    const dot = document.createElementNS(ns, 'circle');
+    dot.setAttribute('cx', pt[0]); dot.setAttribute('cy', pt[1]);
+    dot.setAttribute('r', isSelected ? (idx === 0 ? 5.5 : 3.5) : 3);
+    dot.setAttribute('fill', color);
+    dot.setAttribute('stroke', '#0a0d11');
+    dot.setAttribute('stroke-width', isSelected ? '1.2' : '0.8');
+    dot.setAttribute('opacity', isSelected ? '1' : '0.85');
+    g.appendChild(dot);
+  });
+
+  // Label at first point
+  const fp = pts[0];
+  const lbl = document.createElementNS(ns, 'text');
+  lbl.setAttribute('x', fp[0] + 5); lbl.setAttribute('y', fp[1] - 3);
+  lbl.setAttribute('font-family', "'Share Tech Mono',monospace");
+  lbl.setAttribute('font-size', isSelected ? '9' : '7');
+  if (isSelected) lbl.setAttribute('font-weight', 'bold');
+  lbl.setAttribute('fill', color);
+  lbl.setAttribute('stroke', '#0a0d11');
+  lbl.setAttribute('stroke-width', isSelected ? '2.5' : '1.8');
+  lbl.setAttribute('paint-order', 'stroke');
+  lbl.setAttribute('opacity', isSelected ? '1' : '0.9');
+  lbl.textContent = name;
+  g.appendChild(lbl);
+
+  // Draw intersection dots
+  if (coord.intersects) {
+    Object.values(coord.intersects).forEach(pt => {
+      const idot = document.createElementNS(ns, 'circle');
+      idot.setAttribute('cx', pt[0]); idot.setAttribute('cy', pt[1]);
+      idot.setAttribute('r', 3);
+      idot.setAttribute('fill', 'none');
+      idot.setAttribute('stroke', '#e8a020');
+      idot.setAttribute('stroke-width', '1.5');
+      idot.setAttribute('opacity', '0.75');
+      g.appendChild(idot);
+    });
+  }
+
+  layer.appendChild(g);
+}
+
 function renderCalibDots() {
   const layer = document.getElementById('calib-dot-layer');
   layer.innerHTML = '';
@@ -1260,70 +1392,39 @@ function renderCalibDots() {
   const ns   = 'http://www.w3.org/2000/svg';
   const twys = getLiveTaxiways();
 
-  // Draw committed polylines / dots
-  Object.entries(twys).forEach(([name, coord]) => {
-    if (!coord || !coord.points) return;
+  // Draw unselected taxiways first, then selected taxiway on top
+  const entries = Object.entries(twys)
+    .map(([name, coord]) => ({ name, coord, pts: getCoordPoints(coord) }))
+    .filter(({ name, pts }) => pts.length > 0 && !(traceMode && name === traceTwy))
+    .sort((a, b) => (a.name === calibTwy ? 1 : 0) - (b.name === calibTwy ? 1 : 0));
+
+  entries.forEach(({ name, coord, pts }) => {
     const isNew      = !AIRPORTS[currentAirport].taxiways[name];
     const isEdited   = calibData[name] && !calibData[name]._deleted && !isNew;
     const isSelected = name === calibTwy;
-    const color = isSelected ? '#ffffff' : isNew ? '#2aad5e' : isEdited ? '#e8a020' : '#3d8ef0';
-
-    if (coord.points.length > 1) {
-      // Draw polyline
-      const pts = coord.points.map(p => p.join(',')).join(' ');
-      const pl = document.createElementNS(ns, 'polyline');
-      pl.setAttribute('points', pts);
-      pl.setAttribute('stroke', color);
-      pl.setAttribute('stroke-width', isSelected ? '2' : '1.5');
-      pl.setAttribute('fill', 'none');
-      pl.setAttribute('opacity', isSelected ? '1' : '0.65');
-      layer.appendChild(pl);
-    }
-
-    // Draw vertex dots
-    coord.points.forEach((pt, idx) => {
-      const dot = document.createElementNS(ns, 'circle');
-      dot.setAttribute('cx', pt[0]); dot.setAttribute('cy', pt[1]);
-      dot.setAttribute('r', isSelected ? (idx === 0 ? 5 : 3) : 2.5);
-      dot.setAttribute('fill', color);
-      dot.setAttribute('opacity', isSelected ? '1' : '0.7');
-      layer.appendChild(dot);
-    });
-
-    // Label at first point
-    const fp = coord.points[0];
-    const lbl = document.createElementNS(ns, 'text');
-    lbl.setAttribute('x', fp[0] + 5); lbl.setAttribute('y', fp[1] - 3);
-    lbl.setAttribute('font-family', "'Share Tech Mono',monospace");
-    lbl.setAttribute('font-size', isSelected ? '8' : '7');
-    lbl.setAttribute('fill', color);
-    lbl.setAttribute('opacity', isSelected ? '1' : '0.75');
-    lbl.textContent = name;
-    layer.appendChild(lbl);
-
-    // Draw intersection dots
-    if (coord.intersects) {
-      Object.values(coord.intersects).forEach(pt => {
-        const idot = document.createElementNS(ns, 'circle');
-        idot.setAttribute('cx', pt[0]); idot.setAttribute('cy', pt[1]);
-        idot.setAttribute('r', 3);
-        idot.setAttribute('fill', 'none');
-        idot.setAttribute('stroke', '#e8a020');
-        idot.setAttribute('stroke-width', '1.5');
-        idot.setAttribute('opacity', '0.7');
-        layer.appendChild(idot);
-      });
-    }
+    const color = isSelected ? CALIB_SELECTED_COLOR
+                : isNew      ? '#2aad5e'
+                : isEdited   ? '#e8a020'
+                : '#3d8ef0';
+    drawCalibFeature(layer, ns, name, coord, pts, color, isSelected);
   });
 
   // Draw live trace preview
   if (traceMode && tracePoints.length > 0) {
     if (tracePoints.length > 1) {
       const pts = tracePoints.map(p => p.join(',')).join(' ');
+      const halo = document.createElementNS(ns, 'polyline');
+      halo.setAttribute('points', pts);
+      halo.setAttribute('stroke', '#0a0d11');
+      halo.setAttribute('stroke-width', '5');
+      halo.setAttribute('fill', 'none');
+      halo.setAttribute('opacity', '0.7');
+      layer.appendChild(halo);
+
       const pl = document.createElementNS(ns, 'polyline');
       pl.setAttribute('points', pts);
-      pl.setAttribute('stroke', '#e8a020');
-      pl.setAttribute('stroke-width', '2');
+      pl.setAttribute('stroke', CALIB_SELECTED_COLOR);
+      pl.setAttribute('stroke-width', '2.5');
       pl.setAttribute('fill', 'none');
       pl.setAttribute('stroke-dasharray', '4,3');
       layer.appendChild(pl);
@@ -1331,15 +1432,21 @@ function renderCalibDots() {
     tracePoints.forEach((pt, idx) => {
       const dot = document.createElementNS(ns, 'circle');
       dot.setAttribute('cx', pt[0]); dot.setAttribute('cy', pt[1]);
-      dot.setAttribute('r', idx === tracePoints.length - 1 ? 5 : 3);
-      dot.setAttribute('fill', idx === tracePoints.length - 1 ? '#e8a020' : '#c8a060');
+      dot.setAttribute('r', idx === tracePoints.length - 1 ? 5 : 3.5);
+      dot.setAttribute('fill', idx === tracePoints.length - 1 ? CALIB_SELECTED_COLOR : '#e8a020');
+      dot.setAttribute('stroke', '#0a0d11');
+      dot.setAttribute('stroke-width', '1');
       layer.appendChild(dot);
     });
     const lbl = document.createElementNS(ns, 'text');
     lbl.setAttribute('x', tracePoints[0][0] + 5); lbl.setAttribute('y', tracePoints[0][1] - 4);
     lbl.setAttribute('font-family', "'Share Tech Mono',monospace");
-    lbl.setAttribute('font-size', '8');
-    lbl.setAttribute('fill', '#e8a020');
+    lbl.setAttribute('font-size', '9');
+    lbl.setAttribute('font-weight', 'bold');
+    lbl.setAttribute('fill', CALIB_SELECTED_COLOR);
+    lbl.setAttribute('stroke', '#0a0d11');
+    lbl.setAttribute('stroke-width', '2.5');
+    lbl.setAttribute('paint-order', 'stroke');
     lbl.textContent = `${traceTwy} (${tracePoints.length}pts)`;
     layer.appendChild(lbl);
   }
@@ -1449,7 +1556,7 @@ async function forceRefreshAirport(icao) {
 
     if (ap.taxiwaysUrl) {
       const res = await fetch(ap.taxiwaysUrl, { cache: 'reload' });
-      ap.taxiways = await res.json();
+      ap.taxiways = normalizeTaxiwayMap(await res.json());
     }
 
     if (currentAirport === icao) {
@@ -1464,6 +1571,10 @@ async function forceRefreshAirport(icao) {
       if (oldBlobUrl) URL.revokeObjectURL(oldBlobUrl);
       rerenderList();
       renderOverlays();
+      if (calibMode) {
+        renderTwyList();
+        renderCalibDots();
+      }
     }
   } catch (err) {
     console.error('Force refresh failed for', icao, err);
@@ -1527,9 +1638,10 @@ async function importCustomAirport() {
   if (twyFile) {
     try {
       const parsed = JSON.parse(await readFileAsText(twyFile));
-      taxiways = (parsed[icao] && parsed[icao].taxiways) ? parsed[icao].taxiways
-               : parsed.taxiways ? parsed.taxiways
-               : parsed;
+      const rawTaxiways = (parsed[icao] && parsed[icao].taxiways) ? parsed[icao].taxiways
+                        : parsed.taxiways ? parsed.taxiways
+                        : parsed;
+      taxiways = normalizeTaxiwayMap(rawTaxiways);
     } catch (err) {
       alert('Taxiway JSON is invalid: ' + err.message);
       return;

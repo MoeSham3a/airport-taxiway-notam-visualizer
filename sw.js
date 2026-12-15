@@ -1,4 +1,4 @@
-const CACHE_NAME = 'app-shell-v1';
+const CACHE_NAME = 'app-shell-v3';
 const AIRPORT_CACHE = 'airports-v1';
 
 const SHELL = [
